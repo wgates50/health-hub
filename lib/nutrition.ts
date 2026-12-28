@@ -19,6 +19,16 @@ export type NutritionDay = {
   water_ml: number | null;
 };
 
+export type FoodEntry = {
+  day: string;
+  meal: string | null;
+  food: string;
+  calories: number | null;
+  protein_g: number | null;
+  carbs_g: number | null;
+  fat_g: number | null;
+};
+
 type NutrientKey = Exclude<keyof NutritionDay, "day">;
 const NUTRIENTS: NutrientKey[] = ["calories", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_g", "sodium_mg", "water_ml"];
 
@@ -79,7 +89,7 @@ function unitFactor(key: NutrientKey, header: string): number {
   return 1;
 }
 
-export type CsvNutrition = { days: NutritionDay[]; mapping: Record<string, string>; dateColumn: string; rows: number };
+export type CsvNutrition = { days: NutritionDay[]; entries: FoodEntry[]; mapping: Record<string, string>; dateColumn: string; rows: number };
 
 /** Reads a FitBee (or similar) CSV: one row per day or per food, summed by day. */
 export function parseNutritionCsv(text: string): CsvNutrition {
@@ -109,27 +119,40 @@ export function parseNutritionCsv(text: string): CsvNutrition {
     throw new Error("Couldn't find calorie or protein columns in that file.");
   }
 
+  // One row per food: keep the name and meal as well as the daily sum.
+  const foodIdx = lower.findIndex((h) => /^(food|item|food[ _]?name|item[ _]?name|name|description)$/.test(h));
+  const mealIdx = lower.findIndex((h) => /^meal([ _]?(name|type))?$/.test(h));
+  const entries: FoodEntry[] = [];
+
   const byDay = new Map<string, NutritionDay>();
   let used = 0;
   for (const row of rows.slice(1)) {
     const day = row[dateIdx] ? parseDay(String(row[dateIdx])) : null;
     if (!day) continue;
     const entry = byDay.get(day) ?? emptyDay(day);
+    const own = emptyDay(day);
     let any = false;
     for (const c of columns) {
       const n = parseNumber(row[c.idx]);
       if (n === null) continue;
       entry[c.key] = (entry[c.key] ?? 0) + n * c.factor;
+      own[c.key] = n * c.factor;
       any = true;
     }
     if (any) {
       byDay.set(day, entry);
       used++;
+      const food = foodIdx >= 0 ? String(row[foodIdx] ?? "").trim() : "";
+      if (food) {
+        const { calories, protein_g, carbs_g, fat_g } = roundDay(own);
+        const meal = mealIdx >= 0 ? String(row[mealIdx] ?? "").trim() || null : null;
+        entries.push({ day, meal, food, calories, protein_g, carbs_g, fat_g });
+      }
     }
   }
   const days = [...byDay.values()].map(roundDay).sort((a, b) => a.day.localeCompare(b.day));
   if (days.length === 0) throw new Error("No dated nutrition rows found in that file.");
-  return { days, mapping, dateColumn: headers[dateIdx], rows: used };
+  return { days, entries, mapping, dateColumn: headers[dateIdx], rows: used };
 }
 
 function roundDay(d: NutritionDay): NutritionDay {
@@ -159,7 +182,9 @@ export function parseNutritionUpload(bytes: Uint8Array, filename: string): CsvNu
       (/summary|daily|day/i.test(c.file) ? 1000 : 0) + Object.keys(c.mapping).length * 10 + Math.min(c.days.length, 9);
     return score(b) - score(a);
   });
-  return candidates[0];
+  // The totals can come from a daily summary while the food names sit in another file.
+  const best = candidates[0];
+  return best.entries.length > 0 ? best : { ...best, entries: candidates.find((c) => c.entries.length > 0)?.entries ?? [] };
 }
 
 export async function storeNutritionDays(days: NutritionDay[], source: string) {
@@ -184,6 +209,28 @@ export async function storeNutritionDays(days: NutritionDay[], source: string) {
     [JSON.stringify(days), source],
   );
   return { days: days.length, from: days[0].day, to: days[days.length - 1].day };
+}
+
+/** Replaces the foods of every day in the upload, so sending the same export twice never doubles them. */
+export async function storeFoodEntries(entries: FoodEntry[]) {
+  if (entries.length === 0) return { entries: 0 };
+  const db = await getDb();
+  const days = [...new Set(entries.map((e) => e.day))];
+  const stmts: { text: string; params?: unknown[] }[] = [
+    { text: "delete from nutrition_entries where day in (select value::date from json_array_elements_text($1::json))", params: [JSON.stringify(days)] },
+  ];
+  const CHUNK = 1500;
+  for (let i = 0; i < entries.length; i += CHUNK) {
+    stmts.push({
+      text: `insert into nutrition_entries (day, meal, food, calories, protein_g, carbs_g, fat_g)
+             select day::date, meal, food, calories, protein_g, carbs_g, fat_g
+             from json_to_recordset($1::json) as x(day text, meal text, food text, calories double precision,
+               protein_g double precision, carbs_g double precision, fat_g double precision)`,
+      params: [JSON.stringify(entries.slice(i, i + CHUNK))],
+    });
+  }
+  await db.batch(stmts);
+  return { entries: entries.length };
 }
 
 // ---------- Health Auto Export (Apple Health) ----------
@@ -293,6 +340,16 @@ export async function getNutrition(start: string, end: string) {
       ? { calories: avg("calories"), protein_g: avg("protein_g"), carbs_g: avg("carbs_g"), fat_g: avg("fat_g") }
       : null,
   };
+}
+
+export async function getFoodEntries(start: string, end: string) {
+  const db = await getDb();
+  const entries = await db.query<FoodEntry>(
+    `select day::text as day, meal, food, calories, protein_g, carbs_g, fat_g
+     from nutrition_entries where day between $1::date and $2::date order by day, id`,
+    [start, end],
+  );
+  return { entries, days_with_entries: new Set(entries.map((e) => e.day)).size };
 }
 
 export async function getHealthMetrics(start: string, end: string, names?: string[]) {

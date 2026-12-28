@@ -3,6 +3,7 @@ import { before, test } from "node:test";
 import { strToU8, zipSync } from "fflate";
 import { useMemoryDb } from "./helpers";
 import {
+  getFoodEntries,
   getHealthMetrics,
   getNutrition,
   ingestHealthAutoExport,
@@ -12,6 +13,7 @@ import {
   parseHealthAutoExport,
   parseNutritionCsv,
   parseNutritionUpload,
+  storeFoodEntries,
   storeNutritionDays,
 } from "../lib/nutrition";
 
@@ -24,6 +26,12 @@ const FOOD_LOG = `Date,Meal,Food,Calories,Protein,Carbs,Fat
 11/13/2026,Breakfast,Oats,350,12,60,6
 11/13/2026,Lunch,Chicken,500,50,30,15
 14/11/2026,Dinner,Salmon,600,45,10,35
+`;
+
+const FITBEE = `date,meal,food_name,calories (kcal),protein (g),carbohydrate (g),total_fat (g)
+2026-11-13T00:00:00Z,Breakfast,"Oats, rolled",350.0,12.0,60.0,6.0
+2026-11-13T00:00:00Z,Lunch,Chicken,500.0,50.0,30.0,15.0
+2026-11-14T00:00:00+0100,Dinner,Salmon,600.0,45.0,10.0,35.0
 `;
 
 const HAE = {
@@ -86,6 +94,31 @@ test("sums a food log by day", () => {
   assert.equal(parsed.days[0].calories, 850);
   assert.equal(parsed.days[0].protein_g, 62);
   assert.equal(parsed.days[1].day, "2026-11-14");
+});
+
+test("keeps each food's name and meal from FitBee's export", () => {
+  const { entries } = parseNutritionCsv(FITBEE);
+  assert.deepEqual(entries[0], { day: "2026-11-13", meal: "Breakfast", food: "Oats, rolled", calories: 350, protein_g: 12, carbs_g: 60, fat_g: 6 });
+  assert.equal(entries.length, 3);
+  assert.equal(parseNutritionCsv(DAILY).entries.length, 0);
+});
+
+test("takes food names from the food log when the totals come from a daily summary", () => {
+  const zip = zipSync({ "export/food_entries.csv": strToU8(FITBEE), "export/daily_summary.csv": strToU8(DAILY) });
+  const parsed = parseNutritionUpload(zip, "fitbee.zip");
+  assert.equal(parsed.file, "export/daily_summary.csv");
+  assert.equal(parsed.entries.length, 3);
+});
+
+test("a repeated upload replaces that day's foods and leaves other days alone", async () => {
+  const { entries } = parseNutritionCsv(FITBEE);
+  await storeFoodEntries(entries);
+  await storeFoodEntries(entries.filter((e) => e.day === "2026-11-14"));
+  await storeFoodEntries([]);
+  const res = await getFoodEntries("2026-11-01", "2026-11-30");
+  assert.equal(res.entries.length, 3);
+  assert.equal(res.days_with_entries, 2);
+  assert.equal(res.entries[2].food, "Salmon");
 });
 
 test("picks the daily summary file out of a zip", () => {

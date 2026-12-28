@@ -93,6 +93,17 @@ const SCHEMA: string[] = [
      updated_at timestamptz not null default now(),
      primary key (day, source)
    )`,
+  `create table if not exists nutrition_entries (
+     id bigserial primary key,
+     day date not null,
+     meal text,
+     food text not null,
+     calories double precision,
+     protein_g double precision,
+     carbs_g double precision,
+     fat_g double precision
+   )`,
+  `create index if not exists nutrition_entries_day_idx on nutrition_entries (day)`,
   `create table if not exists health_metrics (
      metric text not null,
      day date not null,

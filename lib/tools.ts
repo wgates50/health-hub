@@ -3,7 +3,7 @@ import { z } from "zod";
 import { defaultTimeZone } from "./config";
 import { addDays, resolveRange, todayAtOffset, todayInZone } from "./dates";
 import { DbNotConfiguredError } from "./db";
-import { getHealthMetrics, getNutrition, listHealthMetrics, nutritionStatus } from "./nutrition";
+import { getFoodEntries, getHealthMetrics, getNutrition, listHealthMetrics, nutritionStatus } from "./nutrition";
 import {
   getExerciseHistory,
   getLiftingSessions,
@@ -322,6 +322,25 @@ export function registerTools(server: McpServer) {
       try {
         const { start, end } = resolveRange(start_date, end_date, today());
         return ok({ start, end, ...(await getNutrition(start, end)) });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_food_entries",
+    {
+      title: "FitBee foods",
+      description:
+        "Every food logged in FitBee, one row each: day, meal, food name, calories, protein, carbs and fat. Use it to see which foods repeat and which push the macros off target; use get_nutrition for daily totals. Up to 92 days.",
+      inputSchema: z.object(rangeShape),
+      annotations: readOnly,
+    },
+    async ({ start_date, end_date }) => {
+      try {
+        const { start, end } = resolveRange(start_date, end_date, today(), 7, 92);
+        return ok({ start, end, ...(await getFoodEntries(start, end)) });
       } catch (err) {
         return fail(err);
       }
