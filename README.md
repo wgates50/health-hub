@@ -26,6 +26,7 @@ Claude signs in through the hub's own OAuth server, which hands sign-in to WHOOP
 | `get_recovery`, `get_sleep`, `get_strain`, `get_whoop_workouts`, `get_whoop_profile` | WHOOP data by local day |
 | `get_lifting_sessions`, `get_exercise_history`, `list_exercises`, `get_personal_records` | Strong sessions, sets, e1RM and PRs |
 | `get_nutrition` | Daily calories and macros from FitBee |
+| `get_food_entries` | Each food logged in FitBee, with its meal and macros |
 | `get_apple_health_metrics` | Weight, steps and other Apple Health metrics |
 | `get_data_status` | When each source last updated |
 

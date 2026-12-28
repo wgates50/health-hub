@@ -72,6 +72,7 @@ test("initialize, list tools and call one", async () => {
     "get_daily_overview",
     "get_data_status",
     "get_exercise_history",
+    "get_food_entries",
     "get_lifting_sessions",
     "get_nutrition",
     "get_personal_records",
